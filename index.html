@@ -1,0 +1,150 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dust & Iron: Old West Survival</title>
+<style>
+html,body{margin:0;height:100%;background:#2a1a0e;color:#f3e2c0;font:13px/1.45 Georgia,serif;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;image-rendering:pixelated}
+#help{position:fixed;right:8px;top:8px;background:#2a1a0ecc;padding:8px 10px;border:2px solid #b5833f;max-width:250px}
+#help b{color:#e8b84a}
+</style></head><body><canvas id=c></canvas>
+<div id=help><b>Dust &amp; Iron</b><br>WASD move · click shoot · hold E use/gather/recruit<br>Q eat · R drink · C make ammo (1 iron = 6)<br>P posse up/down · Enter call out the Marshal<br><b>Build</b> (placed ahead of you):<br>1 Fire 2 Tent 3 Cabin 4 Lumber 5 Quarry<br>6 Mine 7 Farm 8 Well 9 Saloon</div>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d');let W,H;
+const rs=()=>{W=cv.width=innerWidth/2|0;H=cv.height=innerHeight/2|0};rs();onresize=rs;
+let seed=1337;const R=()=>(seed=seed*16807%2147483647)/2147483647;
+const N=80,T=16,DAY=150,CX=N*T/2;
+const hs=(x,y)=>{const h=Math.sin(x*127.1+y*311.7)*43758.5453;return h-Math.floor(h)};
+function noise(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf);
+return hs(xi,yi)*(1-u)*(1-v)+hs(xi+1,yi)*u*(1-v)+hs(xi,yi+1)*(1-u)*v+hs(xi+1,yi+1)*u*v}
+// ---- world: 0 sand, 1 grass, 2 water, 3 rock ----
+const map=[];for(let y=0;y<N;y++){map[y]=[];for(let x=0;x<N;x++){
+const n=noise(x/9,y/9)*.65+noise(x/3.5,y/3.5)*.35,m=noise(x/11+40,y/11+40);
+let t=n<.3?2:n>.7?3:m>.55?1:0;if(Math.hypot(x-N/2,y-N/2)<6)t=m>.5?1:0;if(x<1||y<1||x>N-2||y>N-2)t=3;map[y][x]=t}}
+const walk=(x,y)=>{const t=map[y/T|0]?.[x/T|0];return t===0||t===1};
+const land=(cx,cy,r)=>{for(let i=0;i<99;i++){const a=R()*6.28,d=R()*r,x=cx+Math.cos(a)*d,y=cy+Math.sin(a)*d;if(walk(x,y))return[x,y]}return[cx,cy]};
+const far=()=>{for(;;){const p=land(CX,CX,N*T*.45);if(Math.hypot(p[0]-CX,p[1]-CX)>300)return p}};
+const YL={tree:'wood',bush:'food',cactus:'water',rock:'stone',iron:'iron',gold:'gold'};
+const nodes=[];for(let y=2;y<N-2;y++)for(let x=2;x<N-2;x++){const t=map[y][x],r=R();if(Math.hypot(x-N/2,y-N/2)<2)continue;let k=null;
+if(t==1)k=r<.07?'tree':r<.09?'bush':null;else if(t==0)k=r>.97?'tree':r<.03?'cactus':r<.05?'rock':r<.058?'iron':r<.062?'gold':null;
+if(k)nodes.push({x:x*T+8,y:y*T+14,k,hp:3,t:0})}
+for(let i=0;i<12;i++){const[x,y]=land(CX,CX,110);nodes.push({x,y,k:'tree',hp:3,t:0})}
+// ---- state ----
+const BD={1:{n:'Campfire',c:{wood:5},col:'#e8742a'},2:{n:'Tent',c:{wood:8},h:2,col:'#d9c9a0'},3:{n:'Cabin',c:{wood:20,stone:10},h:4,col:'#8a5a2c'},
+4:{n:'Lumber camp',c:{wood:10},p:'wood',col:'#5a8a3a'},5:{n:'Quarry',c:{wood:10,stone:5},p:'stone',col:'#8a8a8a'},6:{n:'Mine',c:{wood:15,stone:10},p:'iron',col:'#4a3a3a'},
+7:{n:'Farm',c:{wood:12},p:'food',col:'#c8a838'},8:{n:'Well',c:{wood:5,stone:10},p:'water',col:'#4a8ac0'},9:{n:'Saloon',c:{wood:30,stone:15,gold:10},col:'#a83a2a'}};
+const P={x:CX,y:CX,hp:100,hun:80,thi:80,tmp:50,fx:1,fy:0,cd:0,cd2:0,sp:70};
+const inv={wood:0,stone:0,iron:2,food:5,water:5,gold:0,ammo:18};
+let wanted=0,time,npcs=[],bul=[],blds=[],props=[],msgs=[],boss=0,won=0,spawnT=5,wantT=30,arriveT=30,mx=0,my=0,md=0;
+time=30;
+const mk=(k,x,y,e={})=>npcs.push({k,x,y,hp:k=='law'?30:20,cd:R(),hx:x,hy:y,...e});
+for(let i=0;i<5;i++){const[x,y]=far();props.push({t:'camp',x,y});mk('outlaw',x-14,y+8);mk('outlaw',x+14,y+8)}
+for(let i=0;i<3;i++){const[x,y]=far();props.push({t:'jail',x,y});mk('caged',x-8,y+6,{prog:0});mk('caged',x+8,y+6,{prog:0});mk('law',x-30,y+20,{g:1});mk('law',x+30,y+20,{g:1})}
+for(let i=0;i<2;i++){const[x,y]=far();props.push({t:'tipi',x,y});mk('tribe',x+16,y+8)}
+for(let i=0;i<5;i++){const[x,y]=far();mk('law',x,y)}
+// ---- helpers ----
+const msg=t=>{msgs.unshift({t,l:7});msgs.length=Math.min(msgs.length,5)};
+const near=(a,x,y,r)=>{let b=null,bd=r;for(const o of a){const d=Math.hypot(o.x-x,o.y-y);if(d<bd){bd=d;b=o}}return b};
+const cap=()=>2+blds.reduce((s,b)=>s+(BD[b.id].h||0),0),pop=()=>npcs.filter(n=>n.k=='mine').length;
+const mv=(e,dx,dy)=>{if(walk(e.x+dx,e.y))e.x+=dx;if(walk(e.x,e.y+dy))e.y+=dy};
+const shot=(a,b,p)=>{const r=Math.atan2(b.y-a.y,b.x-a.x)+(R()-.5)*.25;bul.push({x:a.x,y:a.y,vx:Math.cos(r)*240,vy:Math.sin(r)*240,l:.8,p})};
+function wander(n,dt,s){n.wt=(n.wt||0)-dt;if(n.wt<=0){n.wt=1+R()*3;const a=R()*6.28,go=R()<.6;n.vx=go?Math.cos(a):0;n.vy=go?Math.sin(a):0}
+if(Math.hypot(n.x-n.hx,n.y-n.hy)>70){const l=Math.hypot(n.hx-n.x,n.hy-n.y);n.vx=(n.hx-n.x)/l;n.vy=(n.hy-n.y)/l}mv(n,(n.vx||0)*25*s*dt,(n.vy||0)*25*s*dt)}
+function build(k){const d=BD[k];for(const r in d.c)if(inv[r]<d.c[r])return msg('Need '+Object.entries(d.c).map(e=>e[1]+' '+e[0]).join(', '));
+const x=P.x+P.fx*22,y=P.y+P.fy*22;if(!walk(x,y)||blds.some(b=>Math.hypot(b.x-x,b.y-y)<22))return msg("Can't build there");
+for(const r in d.c)inv[r]-=d.c[r];blds.push({id:k,x,y,w:null,a:0});msg('Built '+d.n)}
+function assign(n){const b=blds.filter(b=>BD[b.id].p&&!b.w).sort((a,c)=>Math.hypot(a.x-n.x,a.y-n.y)-Math.hypot(c.x-n.x,c.y-n.y))[0];
+if(!b)return msg('No free workplace. Build a lumber camp, quarry, mine, farm or well.');b.w=n;n.job='work';n.b=b;msg('Worker now runs the '+BD[b.id].n)}
+function posse(){const ps=npcs.filter(n=>n.k=='mine'&&n.job!='work'),on=ps.some(n=>n.job!='posse');ps.forEach(n=>n.job=on?'posse':null);msg(on?'Posse mounted up!':'Posse stood down')}
+function showdown(){if(boss)return;if(npcs.filter(n=>n.job=='posse').length<4)return msg('Need a posse of 4+ (press P) to call out the Marshal');
+wanted=5;for(let i=0;i<9;i++){const a=i*.7,[x,y]=land(P.x+Math.cos(a)*260,P.y+Math.sin(a)*260,40);mk('law',x,y,{g2:1,hp:i?30:150,boss:!i})}boss=1;msg('THE MARSHAL RIDES IN! SHOOTOUT!')}
+const keys={};
+onkeydown=e=>{const k=e.key.toLowerCase();keys[k]=1;if(BD[k])build(k);if(k=='c'&&inv.iron>0){inv.iron--;inv.ammo+=6}
+if(k=='q'&&inv.food>0){inv.food--;P.hun=Math.min(100,P.hun+30)}if(k=='r'&&inv.water>0){inv.water--;P.thi=Math.min(100,P.thi+30)}
+if(k=='p')posse();if(k=='enter')showdown();if(k==' ')e.preventDefault()};
+onkeyup=e=>keys[e.key.toLowerCase()]=0;
+cv.onmousemove=e=>{mx=e.clientX*W/innerWidth;my=e.clientY*H/innerHeight};cv.onmousedown=()=>md=1;onmouseup=()=>md=0;
+function interact(){if(P.cd>0)return;P.cd=.35;
+const c=near(npcs.filter(n=>n.k=='outlaw'||n.k=='caged'||n.k=='tribe'||n.k=='mine'&&!n.job),P.x,P.y,30);
+if(c){if(c.k=='tribe'){if(inv.gold<1)return msg('The trader wants 1 gold for food, water and herbs.');inv.gold--;inv.food+=5;inv.water=Math.min(20,inv.water+5);P.hp=Math.min(100,P.hp+30);return msg('Fair trade with the tribe.')}
+if(c.k=='mine')return assign(c);
+if(pop()>=cap())return msg('Need housing! Build a tent (2) or cabin (4).');
+if(c.k=='outlaw'){if(inv.food<3)return msg('This outlaw wants 3 food to join you.');inv.food-=3}
+else{c.prog++;wanted=Math.max(wanted,2);if(c.prog<6)return msg('Picking the lock '+c.prog+'/6. The law is coming!')}
+const h=blds[0]||P;Object.assign(c,{k:'mine',job:null,hp:20,hx:h.x,hy:h.y});return msg('An outlaw joined your town. Press E near them to give a job.')}
+const n=near(nodes.filter(n=>n.hp>0),P.x,P.y,24);
+if(n){if(--n.hp<=0){n.t=70;const r=YL[n.k];inv[r]=Math.min(99,inv[r]+(n.k=='tree'?3:2))}return}
+const tx=P.x/T|0,ty=P.y/T|0;for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)if(map[ty+b]?.[tx+a]===2){inv.water=Math.min(20,inv.water+1);return}}
+// ---- update ----
+function upd(dt){time+=dt;P.cd=Math.max(0,P.cd-dt);P.cd2=Math.max(0,P.cd2-dt);
+let dx=(keys.d?1:0)-(keys.a?1:0),dy=(keys.s?1:0)-(keys.w?1:0);
+if(dx||dy){const l=Math.hypot(dx,dy);dx/=l;dy/=l;P.fx=dx;P.fy=dy;mv(P,dx*P.sp*dt,dy*P.sp*dt)}
+if(keys.e)interact();
+if(md&&P.cd2<=0&&inv.ammo>0){inv.ammo--;P.cd2=.35;shot(P,{x:mx+cam.x,y:my+cam.y},1)}
+const day=Math.sin(time/DAY*6.283),t0=map[P.y/T|0][P.x/T|0];
+let tg=50+day*35*(t0==0?1:.6);if(blds.some(b=>Math.hypot(b.x-P.x,b.y-P.y)<70))tg=50;P.tmp+=(tg-P.tmp)*dt*.2;
+P.hun-=dt*(P.tmp<20?1.2:.6);P.thi-=dt*(P.tmp>80?1.6:.9);P.hun=Math.max(0,P.hun);P.thi=Math.max(0,P.thi);
+if(P.hun<=0||P.thi<=0)P.hp-=dt*3;if(P.tmp<15)P.hp-=dt*2;if(P.tmp>92)P.thi-=dt;
+if(P.hun>50&&P.thi>50&&P.tmp>25&&P.tmp<80)P.hp=Math.min(100,P.hp+dt*.8);
+if(P.hp<=0){inv.gold>>=1;P.hp=60;P.hun=P.thi=50;wanted=0;npcs=npcs.filter(n=>n.k!='law'||n.g||n.g2);const h=blds[0]||{x:CX,y:CX};P.x=h.x;P.y=h.y+20;msg('You collapsed and woke up at home. Lost half your gold.')}
+for(const n of nodes)if(n.hp<=0&&(n.t-=dt)<=0)n.hp=3;
+for(const b of blds){const d=BD[b.id];if(b.w&&b.w.hp>0&&(b.a+=dt)>5){b.a=0;const r=d.p=='iron'&&R()<.2?'gold':d.p;inv[r]=Math.min(99,inv[r]+1)}}
+const bs=blds.find(b=>b.id==9);if(bs&&pop()<cap()&&(arriveT-=dt)<=0){arriveT=45;mk('mine',bs.x,bs.y+20,{job:null,hx:bs.x,hy:bs.y});msg('A drifter wandered into the saloon and stayed.')}
+const lawn=npcs.filter(n=>n.k=='law');
+if(wanted>=2&&!boss&&(spawnT-=dt)<=0){spawnT=12-wanted*1.5;if(lawn.length<wanted*3+8){const a=R()*6.28,[x,y]=land(P.x+Math.cos(a)*250,P.y+Math.sin(a)*250,30);mk('law',x,y)}}
+if(wanted>0&&!boss){if(near(lawn,P.x,P.y,220))wantT=35;else if((wantT-=dt)<=0){wantT=35;wanted--}}
+const mine=npcs.filter(q=>q.k=='mine');
+for(const n of npcs){n.cd-=dt;
+if(n.k=='law'){const hunt=n.g2||wanted>0&&Math.hypot(P.x-n.x,P.y-n.y)<(n.g?240:360);
+const t=hunt?near([P,...mine],n.x,n.y,300):null;
+if(t){const d=Math.hypot(t.x-n.x,t.y-n.y);if(d>70)mv(n,(t.x-n.x)/d*45*dt,(t.y-n.y)/d*45*dt);if(d<130&&n.cd<=0){n.cd=1.3;shot(n,t,0)}}else wander(n,dt,.5)}
+else if(n.k=='outlaw')wander(n,dt,.5);
+else if(n.k=='mine'){const e=near(lawn,n.x,n.y,130),d=Math.hypot(P.x-n.x,P.y-n.y);
+if(e&&n.cd<=0&&(n.job=='posse'||n.job=='work'&&Math.hypot(e.x-n.x,e.y-n.y)<90)){n.cd=.7;shot(n,e,2)}
+if(n.job=='posse'){if(d>45&&!(e&&d<150))mv(n,(P.x-n.x)/d*60*dt,(P.y-n.y)/d*60*dt)}
+else if(n.job=='work'){n.x+=(n.b.x+10-n.x)*dt;n.y+=(n.b.y+8-n.y)*dt}else wander(n,dt,.6)}}
+for(const b of bul){b.x+=b.vx*dt;b.y+=b.vy*dt;b.l-=dt;if(!walk(b.x,b.y))b.l=0;
+if(b.p){for(const n of lawn)if(b.l>0&&Math.hypot(n.x-b.x,n.y-6-b.y)<8){n.hp-=10;b.l=0;if(b.p==1){wanted=Math.max(wanted,1);if(n.hp<=0){wanted=Math.min(5,wanted+1);inv.ammo+=3;inv.gold++}}}}
+else{if(Math.hypot(P.x-b.x,P.y-6-b.y)<7){P.hp-=8;b.l=0}for(const n of mine)if(b.l>0&&Math.hypot(n.x-b.x,n.y-6-b.y)<7){n.hp-=8;b.l=0}}}
+bul=bul.filter(b=>b.l>0);
+for(const n of npcs)if(n.hp<=0){if(n.k=='mine'){msg('One of your men was gunned down.');if(n.b)n.b.w=null}}
+npcs=npcs.filter(n=>n.hp>0);
+if(boss&&!npcs.some(n=>n.g2)){boss=0;won=1;wanted=0}
+msgs.forEach(m=>m.l-=dt);msgs=msgs.filter(m=>m.l>0)}
+// ---- draw ----
+const cam={x:0,y:0};
+const man=(x,y,hat,sh,s=1)=>{x|=0;y|=0;g.fillStyle='#0004';g.fillRect(x-4,y+1,8,3);g.fillStyle=sh;g.fillRect(x-3,y-8*s,6,8*s);g.fillStyle='#e0b080';g.fillRect(x-2,y-8*s-4,4,4);g.fillStyle=hat;g.fillRect(x-4,y-8*s-5,8,2);g.fillRect(x-2,y-8*s-7,4,2)};
+const R_=(c,x,y,w,h)=>{g.fillStyle=c;g.fillRect(x|0,y|0,w,h)};
+function draw(){const day=Math.sin(time/DAY*6.283);cam.x=Math.round(P.x-W/2);cam.y=Math.round(P.y-H/2);
+g.fillStyle='#000';g.fillRect(0,0,W,H);g.save();g.translate(-cam.x,-cam.y);
+const col=['#d9b26a','#8a9a4a','#3b78a8','#7a6a5a'];
+for(let y=Math.max(0,cam.y/T|0);y<Math.min(N,(cam.y+H)/T+1);y++)for(let x=Math.max(0,cam.x/T|0);x<Math.min(N,(cam.x+W)/T+1);x++){
+R_(col[map[y][x]],x*T,y*T,T,T);const h=hs(x,y);if(h>.8)R_('#0002',x*T+h*9,y*T+h*7,3,2);if(map[y][x]==2&&h<.3)R_('#fff3',x*T+4,y*T+6,6,1)}
+const L=[];
+for(const n of nodes)if(n.hp>0)L.push([n.y,()=>{const{x,y}=n;if(n.k=='tree'){R_('#6b4423',x-1,y-6,3,6);R_('#2f6b2f',x-5,y-15,10,10);R_('#3f8a3f',x-3,y-15,5,4)}
+else if(n.k=='cactus'){R_('#3d8a4a',x-1,y-11,3,11);R_('#3d8a4a',x-5,y-8,4,2);R_('#3d8a4a',x+2,y-6,4,2)}
+else if(n.k=='bush'){R_('#4a7a3a',x-5,y-6,10,6);R_('#c03030',x-2,y-5,2,2);R_('#c03030',x+2,y-3,2,2)}
+else{R_('#8a8a8a',x-5,y-6,10,7);R_(n.k=='iron'?'#b5654a':n.k=='gold'?'#f0c830':'#aaa',x-2,y-5,3,3)}}]);
+for(const p of props)L.push([p.y,()=>{const{x,y}=p;if(p.t=='camp'){R_('#6b4423',x-4,y-2,8,3);R_('#e8742a',x-1,y-5,3,3)}
+else if(p.t=='tipi'){for(let i=0;i<12;i++)R_(i%4?'#d9b070':'#a8703a',x-6+i/2,y-i,12-i,1);R_('#2a1a0e',x-1,y-4,3,4)}
+else{R_('#6a6a6a',x-18,y-14,36,16);R_('#2a2a2a',x-16,y-10,32,10);for(let i=-14;i<16;i+=4)R_('#aaa',x+i,y-10,1,10)}}]);
+for(const b of blds)L.push([b.y,()=>{const{x,y}=b,d=BD[b.id];if(b.id==1){R_('#555',x-4,y-2,8,3);R_(time*8%2<1?'#e8742a':'#f0c830',x-2,y-7,4,5)}
+else{R_('#0004',x-11,y,22,3);R_(d.col,x-10,y-14,20,14);R_('#0005',x-10,y-14,20,3);R_('#2a1a0e',x-2,y-7,4,7);R_('#fff',x-4,y-12,8,1)}}]);
+for(const n of npcs)L.push([n.y,()=>{const c={law:['#1a1a1a','#3b5a9a'],outlaw:['#5a2d12','#7a2a2a'],caged:['#555','#888'],tribe:['#2a6a6a','#c47a3a'],mine:['#a07a3a',n.job=='posse'?'#d44':'#c9a24a']}[n.k];
+man(n.x,n.y,c[0],c[1],n.boss?1.3:1);if(n.k=='law')R_('#f0c830',n.x-1,n.y-6,2,2);
+if(n.hp<(n.boss?150:n.k=='law'?30:20)&&n.hp>0)R_('#c03030',n.x-5,n.y-17,Math.max(1,n.hp/(n.boss?15:3)),1);
+if(n.k=='caged'||n.k=='outlaw'&&Math.hypot(P.x-n.x,P.y-n.y)<40)R_('#fff',n.x-1,n.y-20,2,2)}]);
+L.push([P.y,()=>man(P.x,P.y,'#3a2412','#2a6aa0')]);
+L.sort((a,b)=>a[0]-b[0]).forEach(l=>l[1]());
+for(const b of bul)R_(b.p?'#fff':'#ff6',b.x-1,b.y-1,2,2);
+g.restore();
+g.fillStyle=`rgba(8,10,45,${Math.max(0,-day)*.55})`;g.fillRect(0,0,W,H);
+// HUD
+const bar=(i,v,c,l)=>{R_('#000a',4,4+i*9,62,8);R_(c,5,5+i*9,Math.max(0,v)*.6,6);g.fillStyle='#fff';g.font='6px monospace';g.fillText(l,7,10+i*9)};
+bar(0,P.hp,'#c03030','HEALTH');bar(1,P.hun,'#c88a30','FOOD');bar(2,P.thi,'#3a8ac0','WATER');bar(3,100-Math.abs(P.tmp-50)*2.2,P.tmp>50?'#e8742a':'#6aa0e0',P.tmp>65?'HOT':P.tmp<35?'COLD':'TEMP');
+g.font='8px monospace';g.fillStyle='#000a';g.fillRect(4,42,W-8>340?340:W-8,12);g.fillStyle='#f3e2c0';
+g.fillText(Object.entries(inv).map(e=>e[0]+' '+e[1]).join('  '),7,51);
+g.fillStyle='#000a';g.fillRect(4,56,200,12);g.fillStyle='#e8b84a';
+g.fillText('Wanted '+'★'.repeat(wanted)+'☆'.repeat(5-wanted)+'  Town '+pop()+'/'+cap()+' · Posse '+npcs.filter(n=>n.job=='posse').length+' · Day '+(1+time/DAY|0),7,65);
+msgs.forEach((m,i)=>{g.fillStyle='#000b';const w=g.measureText(m.t).width+8;g.fillRect((W-w)/2,H-14-i*12,w,11);g.fillStyle='#f3e2c0';g.fillText(m.t,(W-w)/2+4,H-6-i*12)});
+if(won){g.fillStyle='#000c';g.fillRect(0,H/2-24,W,48);g.fillStyle='#e8b84a';g.font='20px Georgia';g.textAlign='center';g.fillText('The Marshal is down. The town is yours.',W/2,H/2+6);g.textAlign='left'}}
+msg('Gather wood (E on trees), build a Tent (2) and a Campfire (1). Survive the night.');
+let last=performance.now();(function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;upd(dt);draw();requestAnimationFrame(loop)})(last);
+</script></body></html>
